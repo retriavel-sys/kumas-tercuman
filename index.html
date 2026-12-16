@@ -60,6 +60,13 @@
       <input type="text" id="model">
       <label style="margin-top:12px">Ses modeli (Çince ses dosyası için)</label>
       <input type="text" id="ttsModel">
+      <label style="margin-top:12px">Ses (Çince konuşan kişi)</label>
+      <select id="voice" style="width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px;background:#fff">
+        <option value="Charon">Erkek – sakin, net (Charon)</option>
+        <option value="Orus">Erkek – kararlı (Orus)</option>
+        <option value="Puck">Erkek – canlı (Puck)</option>
+        <option value="Fenrir">Erkek – enerjik (Fenrir)</option>
+      </select>
       <label style="margin-top:12px">Kumaş terimleri sözlüğü (her satır: Türkçe = Çince = İngilizce)</label>
       <textarea id="glossary" style="min-height:220px"></textarea>
       <div class="row">
@@ -91,6 +98,7 @@
         <div class="sub">Önemli bilgiler</div>
         <ul class="notes" id="inNotes"></ul>
       </div>
+      <audio id="inPlayer" controls class="hidden"></audio>
       <div class="row">
         <button class="btn alt" id="btnInListen">Orijinali dinle</button>
         <button class="btn" id="btnReply">Cevap yaz</button>
@@ -118,10 +126,7 @@
       <div class="out zh" id="outZh"></div>
       <div class="row">
         <button class="btn" id="btnCopyZh">Çinceyi kopyala</button>
-        <button class="btn alt" id="btnListenZh">Dinle</button>
-      </div>
-      <div class="row">
-        <button class="btn alt" id="btnVoiceFile">Çince ses dosyası oluştur</button>
+        <button class="btn alt" id="btnListenZh">🔊 Dinle</button>
       </div>
       <audio id="voicePlayer" controls class="hidden"></audio>
       <div class="row hidden" id="shareRow">
@@ -168,8 +173,9 @@ konteyner = 货柜 = container`;
 const $ = id => document.getElementById(id);
 const S = {
   get key() { return localStorage.getItem('apiKey') || ''; },
-  get model() { return localStorage.getItem('model') || 'gemini-3.8-flash'; },
+  get model() { return localStorage.getItem('model') || 'gemini-3.1-flash-lite'; },
   get ttsModel() { return localStorage.getItem('ttsModel') || 'gemini-3.8-flash-tts'; },
+  get voice() { return localStorage.getItem('voice') || 'Charon'; },
   get glossary() { return localStorage.getItem('glossary') || DEFAULT_GLOSSARY; },
 };
 
@@ -182,30 +188,76 @@ function showTab(t) {
   $('settings').classList.add('hidden');
 }
 $('btnSettings').onclick = () => {
-  $('apiKey').value = S.key; $('model').value = S.model; $('ttsModel').value = S.ttsModel; $('glossary').value = S.glossary;
+  $('apiKey').value = S.key; $('model').value = S.model; $('ttsModel').value = S.ttsModel; $('voice').value = S.voice; $('glossary').value = S.glossary;
+  $('setStatus').textContent = '';
   $('settings').classList.toggle('hidden');
 };
 $('btnSave').onclick = () => {
   localStorage.setItem('apiKey', $('apiKey').value.trim());
-  localStorage.setItem('model', $('model').value.trim() || 'gemini-3.8-flash');
+  localStorage.setItem('model', $('model').value.trim() || 'gemini-3.1-flash-lite');
   localStorage.setItem('ttsModel', $('ttsModel').value.trim() || 'gemini-3.8-flash-tts');
+  localStorage.setItem('voice', $('voice').value);
   localStorage.setItem('glossary', $('glossary').value);
   $('setStatus').textContent = 'Kaydedildi ✓';
+  setTimeout(() => { $('settings').classList.add('hidden'); window.scrollTo(0, 0); }, 600);
 };
 $('btnResetGloss').onclick = () => { $('glossary').value = DEFAULT_GLOSSARY; };
 if (!S.key) $('btnSettings').click();
 
 // ---------- Gemini ----------
-async function gemini(model, body) {
-  if (!S.key) throw new Error('Önce Ayarlar\'dan API anahtarını girin.');
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
-    body: JSON.stringify(body),
-  });
+const TEXT_FALLBACKS = ['gemini-3.1-flash-lite', 'gemini-3.8-flash', 'gemini-3-flash-preview'];
+const TTS_FALLBACKS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+function trError(status, msg) {
+  const m = (msg || '').toLowerCase();
+  if (status === 400 && m.includes('api key')) return 'API anahtarı geçersiz. Ayarlar\'dan kontrol edin.';
+  if (status === 403) return 'API anahtarının bu modele izni yok. Ayarlar\'dan anahtarı kontrol edin.';
+  if (status === 404) return 'Model bulunamadı. Ayarlar\'daki model adını kontrol edin.';
+  if (status === 429) return 'Ücretsiz kullanım sınırına ulaşıldı. Bir dakika bekleyip tekrar deneyin (günlük sınır dolduysa ertesi gün sıfırlanır).';
+  if (status >= 500) return 'Google sunucuları şu an çok yoğun. Biraz sonra tekrar deneyin.';
+  return 'Hata: ' + (msg || status);
+}
+
+async function callOnce(model, body) {
+  let r;
+  try {
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    const e = new Error('İnternet bağlantısı yok ya da zayıf.'); e.retry = true; throw e;
+  }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || ('Hata ' + r.status));
+  if (!r.ok) {
+    const e = new Error(trError(r.status, j.error?.message));
+    e.retry = r.status === 429 || r.status >= 500;   // aynı modelde tekrar dene, sonra yedeğe geç
+    e.nextModel = r.status === 404;                  // bu model yok, direkt yedeğe geç
+    throw e;
+  }
   return j;
+}
+
+// models: denenecek modeller sırası; makeBody(model): o modele uygun istek
+async function gemini(models, makeBody, onStatus) {
+  if (!S.key) throw new Error('Önce Ayarlar\'dan API anahtarını girin.');
+  const list = [...new Set(models.filter(Boolean))];
+  let last;
+  for (let i = 0; i < list.length; i++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try { return await callOnce(list[i], makeBody(list[i])); }
+      catch (e) {
+        last = e;
+        if (!e.retry && !e.nextModel) throw e;   // ör. geçersiz anahtar: denemeyi bırak
+        if (!e.retry) break;
+        if (attempt === 0) { onStatus?.('Sunucu yoğun, tekrar deneniyor…'); await sleep(2500); }
+      }
+    }
+    if (i < list.length - 1) onStatus?.('Yedek modele geçiliyor…');
+  }
+  throw last;
 }
 function textOf(j) { return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(''); }
 function parseJSON(s) {
@@ -249,13 +301,48 @@ async function toWav16k(blob) {
     return { blob, mime: blob.type || 'audio/ogg' };
   }
 }
-function speak(text, lang) {
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = lang;
-  const v = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-').startsWith(lang.slice(0, 2)));
-  if (v) u.voice = v;
-  speechSynthesis.speak(u);
+// ---------- Erkek sesiyle seslendirme (Gemini TTS) ----------
+function ttsBody(model, text) {
+  const voice = S.voice;
+  const speechConfig = model.includes('2.5')
+    ? { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } }   // eski model formatı
+    : { voiceConfig: { voice } };
+  return { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig } };
+}
+const ttsCache = new Map();
+async function tts(text, onStatus) {
+  const k = S.voice + '|' + text;
+  if (ttsCache.has(k)) return ttsCache.get(k);
+  const j = await gemini([S.ttsModel, ...TTS_FALLBACKS], m => ttsBody(m, text), onStatus);
+  const part = (j.candidates?.[0]?.content?.parts || []).find(p => p.inlineData || p.inline_data);
+  const d = part?.inlineData || part?.inline_data;
+  if (!d) throw new Error('Ses oluşturulamadı. Biraz sonra tekrar deneyin.');
+  const bytes = Uint8Array.from(atob(d.data), c => c.charCodeAt(0));
+  const m = (d.mimeType || d.mime_type || '').toLowerCase();
+  const wav = (m.includes('l16') || m.includes('pcm'))
+    ? pcmToWav(bytes.buffer, +(m.match(/rate=(\d+)/)?.[1] || 24000))
+    : new Blob([bytes], { type: 'audio/wav' });
+  ttsCache.set(k, wav);
+  return wav;
+}
+// iPhone, sesi ancak dokunma anında başlatılan oynatıcıda çalar: önce sessizce "kilidi aç"
+function unlockPlayer(player) {
+  player.src = URL.createObjectURL(pcmToWav(new ArrayBuffer(2), 24000));
+  player.play().catch(() => {});
+}
+async function playTTS(text, player, st, btn) {
+  if (!text) return null;
+  unlockPlayer(player);
+  btn.disabled = true; st.className = 'status'; st.textContent = 'Ses hazırlanıyor…';
+  try {
+    const wav = await tts(text, msg => st.textContent = msg);
+    player.src = URL.createObjectURL(wav);
+    player.classList.remove('hidden');
+    await player.play().catch(() => {});
+    st.textContent = '';
+    return wav;
+  } catch (e) { st.className = 'status err'; st.textContent = e.message; return null; }
+  finally { btn.disabled = false; }
 }
 async function copy(t, statusEl) {
   try { await navigator.clipboard.writeText(t); statusEl.textContent = 'Kopyalandı ✓'; }
@@ -270,13 +357,14 @@ async function translateIncoming(parts, isAudio) {
   try {
     const instr = `${isAudio ? 'Bu sesli mesajı önce kendi dilinde yazıya dök, sonra' : 'Bu mesajı'} Türkçeye çevir.
 JSON: {"kaynak_dil": "Çince|İngilizce|…", "orijinal": "${isAudio ? 'sesin yazıya dökümü' : 'mesajın aynısı'}", "turkce": "Türkçe çeviri", "onemli": ["fiyat, miktar, gramaj, en, renk, termin, ödeme gibi somut bilgiler; yoksa boş liste"]}`;
-    const j = await gemini(S.model, {
+    const j = await gemini([S.model, ...TEXT_FALLBACKS], () => ({
       systemInstruction: { parts: [{ text: systemPrompt() }] },
       contents: [{ role: 'user', parts: [...parts, { text: instr }] }],
       generationConfig: { responseMimeType: 'application/json' },
-    });
+    }), msg => st.textContent = msg);
     const r = parseJSON(textOf(j));
     lastIn = r;
+    $('inPlayer').classList.add('hidden');
     $('inOrigLabel').textContent = 'Orijinal' + (r.kaynak_dil ? ' (' + r.kaynak_dil + ')' : '');
     $('inOrig').textContent = r.orijinal || '';
     $('inTr').textContent = r.turkce || '';
@@ -300,7 +388,7 @@ $('inFile').onchange = async e => {
   translateIncoming([{ inline_data: { mime_type: mime, data: await blobToBase64(blob) } }], true);
   e.target.value = '';
 };
-$('btnInListen').onclick = () => lastIn && speak(lastIn.orijinal, (lastIn.kaynak_dil || '').startsWith('İng') ? 'en-US' : 'zh-CN');
+$('btnInListen').onclick = () => lastIn && playTTS(lastIn.orijinal, $('inPlayer'), $('inStatus'), $('btnInListen'));
 $('btnReply').onclick = () => { showTab('out'); $('outText').focus(); };
 
 // ---------- CEVABIM ----------
@@ -312,11 +400,11 @@ async function translateOutgoing(parts, isAudio) {
     const context = lastIn ? `\nBağlam (karşı tarafın son mesajı): ${lastIn.orijinal}` : '';
     const instr = `${isAudio ? 'Bu Türkçe ses kaydını yazıya dök, sonra' : 'Bu Türkçe metni'} Çinceye (basitleştirilmiş, Çin ticaret yazışması üslubu) ve İngilizceye çevir.${context}
 JSON: {"turkce": "${isAudio ? 'sesin Türkçe dökümü' : 'metnin aynısı'}", "cince": "...", "ingilizce": "..."}`;
-    const j = await gemini(S.model, {
+    const j = await gemini([S.model, ...TEXT_FALLBACKS], () => ({
       systemInstruction: { parts: [{ text: systemPrompt() }] },
       contents: [{ role: 'user', parts: [...parts, { text: instr }] }],
       generationConfig: { responseMimeType: 'application/json' },
-    });
+    }), msg => st.textContent = msg);
     const r = parseJSON(textOf(j));
     lastOut = r; lastWav = null;
     $('outHeard').textContent = r.turkce || '';
@@ -361,30 +449,11 @@ $('btnRec').onclick = async () => {
 $('btnCopyZh').onclick = () => lastOut && copy(lastOut.cince, $('outStatus'));
 $('btnCopyEn').onclick = () => lastOut && copy(lastOut.ingilizce, $('outStatus'));
 $('btnCopyBoth').onclick = () => lastOut && copy(lastOut.cince + '\n\n' + lastOut.ingilizce, $('outStatus'));
-$('btnListenZh').onclick = () => lastOut && speak(lastOut.cince, 'zh-CN');
-
-// Gemini ile paylaşılabilir Çince ses dosyası
-$('btnVoiceFile').onclick = async () => {
+// Dinle: erkek sesiyle çalar, aynı dosya "gönder" ile paylaşılabilir
+$('btnListenZh').onclick = async () => {
   if (!lastOut) return;
-  const st = $('outStatus'); st.className = 'status'; st.textContent = 'Ses dosyası oluşturuluyor…';
-  $('btnVoiceFile').disabled = true;
-  try {
-    const j = await gemini(S.ttsModel, {
-      contents: [{ role: 'user', parts: [{ text: lastOut.cince }] }],
-      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Kore' } } },
-    });
-    const part = (j.candidates?.[0]?.content?.parts || []).find(p => p.inlineData || p.inline_data);
-    const d = part?.inlineData || part?.inline_data;
-    if (!d) throw new Error('Ses gelmedi. Ayarlar\'dan ses modelini kontrol edin.');
-    const bytes = Uint8Array.from(atob(d.data), c => c.charCodeAt(0));
-    const m = (d.mimeType || d.mime_type || '').toLowerCase();
-    lastWav = (m.includes('l16') || m.includes('pcm')) ? pcmToWav(bytes.buffer, +(m.match(/rate=(\d+)/)?.[1] || 24000)) : new Blob([bytes], { type: 'audio/wav' });
-    $('voicePlayer').src = URL.createObjectURL(lastWav);
-    $('voicePlayer').classList.remove('hidden');
-    $('shareRow').classList.remove('hidden');
-    st.textContent = '';
-  } catch (e) { st.className = 'status err'; st.textContent = e.message; }
-  finally { $('btnVoiceFile').disabled = false; }
+  const wav = await playTTS(lastOut.cince, $('voicePlayer'), $('outStatus'), $('btnListenZh'));
+  if (wav) { lastWav = wav; $('shareRow').classList.remove('hidden'); }
 };
 $('btnShareVoice').onclick = async () => {
   if (!lastWav) return;
@@ -395,7 +464,6 @@ $('btnShareVoice').onclick = async () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(lastWav); a.download = 'mesaj.wav'; a.click();
   }
 };
-speechSynthesis?.getVoices();
 </script>
 </body>
 </html>
