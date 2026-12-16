@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tercüman">
+<meta name="theme-color" content="#1f3a5f">
+<title>Kumaş Tercümanı</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1b1f24; --muted:#6b7280; --brand:#1f3a5f; --accent:#c2410c; --line:#e5e7eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink);
+         padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { background:var(--brand); color:#fff; padding:14px 16px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:18px; margin:0; }
+  header button { background:transparent; border:1px solid #ffffff66; color:#fff; border-radius:8px; padding:6px 10px; font-size:14px; }
+  nav { display:flex; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; }
+  nav button { flex:1; border:0; background:none; padding:14px 0; font-size:15px; color:var(--muted); border-bottom:3px solid transparent; }
+  nav button.on { color:var(--brand); border-color:var(--brand); font-weight:600; }
+  main { padding:14px; max-width:720px; margin:0 auto; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; box-shadow:0 1px 2px #0000000d; }
+  label { font-size:13px; color:var(--muted); display:block; margin-bottom:6px; }
+  textarea, input[type=text], input[type=password] { width:100%; border:1px solid var(--line); border-radius:10px; padding:10px; font-size:16px; font-family:inherit; }
+  textarea { min-height:110px; resize:vertical; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .btn { border:0; border-radius:10px; padding:11px 14px; font-size:15px; background:var(--brand); color:#fff; flex:1; min-width:120px; }
+  .btn.alt { background:#e8edf3; color:var(--brand); }
+  .btn.rec { background:var(--accent); }
+  .btn:disabled { opacity:.5; }
+  .out { white-space:pre-wrap; font-size:16px; line-height:1.45; }
+  .out.zh { font-size:18px; }
+  .sub { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin:12px 0 4px; }
+  ul.notes { margin:6px 0 0; padding-left:20px; }
+  .hidden { display:none; }
+  .status { font-size:14px; color:var(--muted); margin-top:8px; min-height:18px; }
+  .err { color:#b91c1c; }
+  audio { width:100%; margin-top:10px; }
+  small { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kumaş Tercümanı</h1>
+  <button id="btnSettings">Ayarlar</button>
+</header>
+<nav>
+  <button data-tab="in" class="on">Gelen mesaj</button>
+  <button data-tab="out">Cevabım</button>
+</nav>
+
+<main>
+  <!-- AYARLAR -->
+  <section id="settings" class="hidden">
+    <div class="card">
+      <label>Gemini API anahtarı (sadece bu telefonda saklanır)</label>
+      <input type="password" id="apiKey" placeholder="AIza...">
+      <small>Ücretsiz anahtar: aistudio.google.com → "Get API key"</small>
+      <label style="margin-top:12px">Çeviri modeli</label>
+      <input type="text" id="model">
+      <label style="margin-top:12px">Ses modeli (Çince ses dosyası için)</label>
+      <input type="text" id="ttsModel">
+      <label style="margin-top:12px">Kumaş terimleri sözlüğü (her satır: Türkçe = Çince = İngilizce)</label>
+      <textarea id="glossary" style="min-height:220px"></textarea>
+      <div class="row">
+        <button class="btn" id="btnSave">Kaydet</button>
+        <button class="btn alt" id="btnResetGloss">Sözlüğü sıfırla</button>
+      </div>
+      <div class="status" id="setStatus"></div>
+    </div>
+  </section>
+
+  <!-- GELEN MESAJ -->
+  <section id="tab-in">
+    <div class="card">
+      <label>Çinli firmanın mesajını yapıştırın (Çince / İngilizce)</label>
+      <textarea id="inText" placeholder="您好，这款沙发布的克重是..."></textarea>
+      <div class="row">
+        <button class="btn" id="btnInTranslate">Türkçeye çevir</button>
+        <button class="btn alt" id="btnInFile">Sesli mesaj dosyası seç</button>
+      </div>
+      <input type="file" id="inFile" accept="audio/*,.opus,.ogg,.m4a,.mp3,.wav,.aac" class="hidden">
+      <div class="status" id="inStatus"></div>
+    </div>
+    <div class="card hidden" id="inResult">
+      <div class="sub" id="inOrigLabel">Orijinal</div>
+      <div class="out zh" id="inOrig"></div>
+      <div class="sub">Türkçe</div>
+      <div class="out" id="inTr"></div>
+      <div id="inNotesWrap" class="hidden">
+        <div class="sub">Önemli bilgiler</div>
+        <ul class="notes" id="inNotes"></ul>
+      </div>
+      <div class="row">
+        <button class="btn alt" id="btnInListen">Orijinali dinle</button>
+        <button class="btn" id="btnReply">Cevap yaz</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- CEVABIM -->
+  <section id="tab-out" class="hidden">
+    <div class="card">
+      <label>Cevabınızı Türkçe yazın ya da konuşun</label>
+      <textarea id="outText" placeholder="Merhaba, 280 gr/m² kadifeden 1500 metre için FOB fiyat alabilir miyim?"></textarea>
+      <div class="row">
+        <button class="btn" id="btnOutTranslate">Çinceye çevir</button>
+        <button class="btn rec" id="btnRec">🎤 Konuşarak söyle</button>
+      </div>
+      <div class="status" id="outStatus"></div>
+    </div>
+    <div class="card hidden" id="outResult">
+      <div id="outHeardWrap" class="hidden">
+        <div class="sub">Söylediğiniz</div>
+        <div class="out" id="outHeard"></div>
+      </div>
+      <div class="sub">Çince</div>
+      <div class="out zh" id="outZh"></div>
+      <div class="row">
+        <button class="btn" id="btnCopyZh">Çinceyi kopyala</button>
+        <button class="btn alt" id="btnListenZh">Dinle</button>
+      </div>
+      <div class="row">
+        <button class="btn alt" id="btnVoiceFile">Çince ses dosyası oluştur</button>
+      </div>
+      <audio id="voicePlayer" controls class="hidden"></audio>
+      <div class="row hidden" id="shareRow">
+        <button class="btn" id="btnShareVoice">Ses dosyasını gönder</button>
+      </div>
+      <div class="sub">İngilizce</div>
+      <div class="out" id="outEn"></div>
+      <div class="row">
+        <button class="btn alt" id="btnCopyEn">İngilizceyi kopyala</button>
+        <button class="btn alt" id="btnCopyBoth">İkisini birden kopyala</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const DEFAULT_GLOSSARY = `döşemelik kumaş = 沙发布 / 家具布 = upholstery fabric
+kadife = 丝绒 / 天鹅绒 = velvet
+şönil = 雪尼尔 = chenille
+keten = 亚麻 = linen
+jakar = 提花 = jacquard
+baskılı = 印花 = printed
+gramaj (gr/m²) = 克重 = weight (GSM)
+en (kumaş eni) = 门幅 = width
+martindale = 马丁代尔耐磨次数 = Martindale abrasion (rubs)
+boncuklanma = 起球 = pilling
+renk haslığı = 色牢度 = color fastness
+alev geciktirici = 阻燃 = flame retardant
+su itici = 防泼水 = water repellent
+leke tutmaz = 防污 = stain resistant
+arka kaplama = 背胶 / 复合 = backing / coating
+renk kartelası = 色卡 = color card
+numune = 样品 = sample
+lab dip = 色样 / 打色 = lab dip
+top = 卷 = roll
+metraj = 米数 = meterage
+minimum sipariş (MOQ) = 起订量 = MOQ
+termin = 交期 = lead time
+FOB = 离岸价 = FOB price
+proforma fatura = 形式发票 = proforma invoice
+peşinat = 定金 = deposit
+konteyner = 货柜 = container`;
+
+const $ = id => document.getElementById(id);
+const S = {
+  get key() { return localStorage.getItem('apiKey') || ''; },
+  get model() { return localStorage.getItem('model') || 'gemini-3.8-flash'; },
+  get ttsModel() { return localStorage.getItem('ttsModel') || 'gemini-3.8-flash-tts'; },
+  get glossary() { return localStorage.getItem('glossary') || DEFAULT_GLOSSARY; },
+};
+
+// ---------- Sekmeler ----------
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(t) {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x.dataset.tab === t));
+  $('tab-in').classList.toggle('hidden', t !== 'in');
+  $('tab-out').classList.toggle('hidden', t !== 'out');
+  $('settings').classList.add('hidden');
+}
+$('btnSettings').onclick = () => {
+  $('apiKey').value = S.key; $('model').value = S.model; $('ttsModel').value = S.ttsModel; $('glossary').value = S.glossary;
+  $('settings').classList.toggle('hidden');
+};
+$('btnSave').onclick = () => {
+  localStorage.setItem('apiKey', $('apiKey').value.trim());
+  localStorage.setItem('model', $('model').value.trim() || 'gemini-3.8-flash');
+  localStorage.setItem('ttsModel', $('ttsModel').value.trim() || 'gemini-3.8-flash-tts');
+  localStorage.setItem('glossary', $('glossary').value);
+  $('setStatus').textContent = 'Kaydedildi ✓';
+};
+$('btnResetGloss').onclick = () => { $('glossary').value = DEFAULT_GLOSSARY; };
+if (!S.key) $('btnSettings').click();
+
+// ---------- Gemini ----------
+async function gemini(model, body) {
+  if (!S.key) throw new Error('Önce Ayarlar\'dan API anahtarını girin.');
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': S.key },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || ('Hata ' + r.status));
+  return j;
+}
+function textOf(j) { return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join(''); }
+function parseJSON(s) {
+  try { return JSON.parse(s); } catch { const m = s.match(/\{[\s\S]*\}/); return m ? JSON.parse(m[0]) : {}; }
+}
+function systemPrompt() {
+  return `Sen, Türk bir döşemelik kumaş firmasının Çinli tedarikçilerle yazışmalarında çalışan profesyonel ticari tercümansın.
+Kurallar:
+- Sayıları, birimleri, fiyatları, para birimlerini, ürün kodlarını ve tarihleri ASLA değiştirme.
+- Kibar ve net bir ticari dil kullan. Bilgi ekleme, çıkarma.
+- Aşağıdaki sektör terimlerini bu karşılıklarla çevir:
+${S.glossary}
+- Yalnızca istenen JSON'u döndür.`;
+}
+
+// ---------- Ses yardımcıları ----------
+function blobToBase64(blob) {
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result.split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+}
+function pcmToWav(pcm, rate = 24000) {
+  const h = new ArrayBuffer(44), v = new DataView(h), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.byteLength, true);
+  return new Blob([h, pcm], { type: 'audio/wav' });
+}
+// Her ses dosyasını 16 kHz mono WAV'a çevir (Gemini'nin kesin anladığı format)
+async function toWav16k(blob) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    const decoded = await ac.decodeAudioData(await blob.arrayBuffer());
+    ac.close?.();
+    const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+    const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+    const out = (await off.startRendering()).getChannelData(0);
+    const pcm = new Int16Array(out.length);
+    for (let i = 0; i < out.length; i++) pcm[i] = Math.max(-1, Math.min(1, out[i])) * 0x7fff;
+    return { blob: pcmToWav(pcm.buffer, 16000), mime: 'audio/wav' };
+  } catch {
+    return { blob, mime: blob.type || 'audio/ogg' };
+  }
+}
+function speak(text, lang) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  const v = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-').startsWith(lang.slice(0, 2)));
+  if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+async function copy(t, statusEl) {
+  try { await navigator.clipboard.writeText(t); statusEl.textContent = 'Kopyalandı ✓'; }
+  catch { statusEl.textContent = 'Kopyalanamadı, metni basılı tutup kopyalayın.'; }
+}
+
+// ---------- GELEN ----------
+let lastIn = null;
+async function translateIncoming(parts, isAudio) {
+  const st = $('inStatus'); st.className = 'status'; st.textContent = 'Çevriliyor…';
+  $('btnInTranslate').disabled = true;
+  try {
+    const instr = `${isAudio ? 'Bu sesli mesajı önce kendi dilinde yazıya dök, sonra' : 'Bu mesajı'} Türkçeye çevir.
+JSON: {"kaynak_dil": "Çince|İngilizce|…", "orijinal": "${isAudio ? 'sesin yazıya dökümü' : 'mesajın aynısı'}", "turkce": "Türkçe çeviri", "onemli": ["fiyat, miktar, gramaj, en, renk, termin, ödeme gibi somut bilgiler; yoksa boş liste"]}`;
+    const j = await gemini(S.model, {
+      systemInstruction: { parts: [{ text: systemPrompt() }] },
+      contents: [{ role: 'user', parts: [...parts, { text: instr }] }],
+      generationConfig: { responseMimeType: 'application/json' },
+    });
+    const r = parseJSON(textOf(j));
+    lastIn = r;
+    $('inOrigLabel').textContent = 'Orijinal' + (r.kaynak_dil ? ' (' + r.kaynak_dil + ')' : '');
+    $('inOrig').textContent = r.orijinal || '';
+    $('inTr').textContent = r.turkce || '';
+    const notes = (r.onemli || []).filter(Boolean);
+    $('inNotes').innerHTML = ''; notes.forEach(n => { const li = document.createElement('li'); li.textContent = n; $('inNotes').appendChild(li); });
+    $('inNotesWrap').classList.toggle('hidden', !notes.length);
+    $('inResult').classList.remove('hidden');
+    st.textContent = '';
+  } catch (e) { st.className = 'status err'; st.textContent = e.message; }
+  finally { $('btnInTranslate').disabled = false; }
+}
+$('btnInTranslate').onclick = () => {
+  const t = $('inText').value.trim(); if (!t) return;
+  translateIncoming([{ text: 'MESAJ:\n' + t }], false);
+};
+$('btnInFile').onclick = () => $('inFile').click();
+$('inFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('inStatus').textContent = 'Ses hazırlanıyor…';
+  const { blob, mime } = await toWav16k(f);
+  translateIncoming([{ inline_data: { mime_type: mime, data: await blobToBase64(blob) } }], true);
+  e.target.value = '';
+};
+$('btnInListen').onclick = () => lastIn && speak(lastIn.orijinal, (lastIn.kaynak_dil || '').startsWith('İng') ? 'en-US' : 'zh-CN');
+$('btnReply').onclick = () => { showTab('out'); $('outText').focus(); };
+
+// ---------- CEVABIM ----------
+let lastOut = null, lastWav = null;
+async function translateOutgoing(parts, isAudio) {
+  const st = $('outStatus'); st.className = 'status'; st.textContent = 'Çevriliyor…';
+  $('btnOutTranslate').disabled = true;
+  try {
+    const context = lastIn ? `\nBağlam (karşı tarafın son mesajı): ${lastIn.orijinal}` : '';
+    const instr = `${isAudio ? 'Bu Türkçe ses kaydını yazıya dök, sonra' : 'Bu Türkçe metni'} Çinceye (basitleştirilmiş, Çin ticaret yazışması üslubu) ve İngilizceye çevir.${context}
+JSON: {"turkce": "${isAudio ? 'sesin Türkçe dökümü' : 'metnin aynısı'}", "cince": "...", "ingilizce": "..."}`;
+    const j = await gemini(S.model, {
+      systemInstruction: { parts: [{ text: systemPrompt() }] },
+      contents: [{ role: 'user', parts: [...parts, { text: instr }] }],
+      generationConfig: { responseMimeType: 'application/json' },
+    });
+    const r = parseJSON(textOf(j));
+    lastOut = r; lastWav = null;
+    $('outHeard').textContent = r.turkce || '';
+    $('outHeardWrap').classList.toggle('hidden', !isAudio);
+    if (isAudio && r.turkce) $('outText').value = r.turkce;
+    $('outZh').textContent = r.cince || '';
+    $('outEn').textContent = r.ingilizce || '';
+    $('voicePlayer').classList.add('hidden'); $('shareRow').classList.add('hidden');
+    $('outResult').classList.remove('hidden');
+    st.textContent = '';
+  } catch (e) { st.className = 'status err'; st.textContent = e.message; }
+  finally { $('btnOutTranslate').disabled = false; }
+}
+$('btnOutTranslate').onclick = () => {
+  const t = $('outText').value.trim(); if (!t) return;
+  translateOutgoing([{ text: 'METİN:\n' + t }], false);
+};
+
+// Mikrofon kaydı
+let rec = null, chunks = [];
+$('btnRec').onclick = async () => {
+  if (rec && rec.state === 'recording') { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = ['audio/mp4', 'audio/webm', ''].find(m => !m || MediaRecorder.isTypeSupported(m));
+    rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    chunks = [];
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      $('btnRec').textContent = '🎤 Konuşarak söyle';
+      $('outStatus').textContent = 'Ses hazırlanıyor…';
+      const { blob, mime } = await toWav16k(new Blob(chunks, { type: rec.mimeType }));
+      translateOutgoing([{ inline_data: { mime_type: mime, data: await blobToBase64(blob) } }], true);
+    };
+    rec.start();
+    $('btnRec').textContent = '⏹ Bitir';
+    $('outStatus').textContent = 'Dinliyorum… bitince "Bitir"e basın.';
+  } catch (e) { $('outStatus').className = 'status err'; $('outStatus').textContent = 'Mikrofon açılamadı: ' + e.message; }
+};
+
+$('btnCopyZh').onclick = () => lastOut && copy(lastOut.cince, $('outStatus'));
+$('btnCopyEn').onclick = () => lastOut && copy(lastOut.ingilizce, $('outStatus'));
+$('btnCopyBoth').onclick = () => lastOut && copy(lastOut.cince + '\n\n' + lastOut.ingilizce, $('outStatus'));
+$('btnListenZh').onclick = () => lastOut && speak(lastOut.cince, 'zh-CN');
+
+// Gemini ile paylaşılabilir Çince ses dosyası
+$('btnVoiceFile').onclick = async () => {
+  if (!lastOut) return;
+  const st = $('outStatus'); st.className = 'status'; st.textContent = 'Ses dosyası oluşturuluyor…';
+  $('btnVoiceFile').disabled = true;
+  try {
+    const j = await gemini(S.ttsModel, {
+      contents: [{ role: 'user', parts: [{ text: lastOut.cince }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Kore' } } },
+    });
+    const part = (j.candidates?.[0]?.content?.parts || []).find(p => p.inlineData || p.inline_data);
+    const d = part?.inlineData || part?.inline_data;
+    if (!d) throw new Error('Ses gelmedi. Ayarlar\'dan ses modelini kontrol edin.');
+    const bytes = Uint8Array.from(atob(d.data), c => c.charCodeAt(0));
+    const m = (d.mimeType || d.mime_type || '').toLowerCase();
+    lastWav = (m.includes('l16') || m.includes('pcm')) ? pcmToWav(bytes.buffer, +(m.match(/rate=(\d+)/)?.[1] || 24000)) : new Blob([bytes], { type: 'audio/wav' });
+    $('voicePlayer').src = URL.createObjectURL(lastWav);
+    $('voicePlayer').classList.remove('hidden');
+    $('shareRow').classList.remove('hidden');
+    st.textContent = '';
+  } catch (e) { st.className = 'status err'; st.textContent = e.message; }
+  finally { $('btnVoiceFile').disabled = false; }
+};
+$('btnShareVoice').onclick = async () => {
+  if (!lastWav) return;
+  const file = new File([lastWav], 'mesaj.wav', { type: 'audio/wav' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); } catch {}
+  } else {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(lastWav); a.download = 'mesaj.wav'; a.click();
+  }
+};
+speechSynthesis?.getVoices();
+</script>
+</body>
+</html>
